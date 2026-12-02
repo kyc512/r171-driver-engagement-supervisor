@@ -37,13 +37,15 @@ METRIC_MAX = 5.0                          # M0 이탈 타이머 / M3 버퍼 상�
 HIST_S = 30.0
 EXIT_HOLD_S = 2.0                         # 제목 줄을 이만큼 누르고 있으면 종료
 HEADER = pygame.Rect(0, 0, W, 50)
+MODEL_NAME = ["단순 타이머 기반 모델", "Driver Engagement Supervisor"]   # 비교 화면 이름 (solo는 이름 없음)
 
 
 def find_font():
-    names = ["notosanscjkkr", "notosanscjk", "notosanskr", "nanumgothic", "malgungothic", "applesdgothicneo"]
+    names = ["notosanscjkkr", "notosanscjk", "notosanskr", "malgungothic", "nanumgothic", "applesdgothicneo"]
     for n in names:
         p = pygame.font.match_font(n)
-        if p:
+        b = os.path.basename(p or "")
+        if p and os.path.isfile(p) and b.isprintable() and "-VF" not in b:   # 가변 폰트는 pygame에서 얇은 기본 굵기로만 나온다
             return p
     for p in ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
               "/usr/share/fonts/truetype/nanum/NanumGothic.ttf", "C:/Windows/Fonts/malgun.ttf"]:
@@ -132,9 +134,15 @@ class App:
         reg = find_font()
         bold = find_bold(reg)
         F = lambda p, s: pygame.font.Font(p, s)
-        self.f_title, self.f_small, self.f_body = F(bold, 18), F(reg, 14), F(reg, 17)
-        self.f_stage, self.f_num, self.f_btn = F(bold, 52), F(bold, 20), F(bold, 22)
-        self.f_stage_big = F(bold, 68)
+
+        def FB(s):                                # 굵은 글꼴 파일이 없으면 합성 굵게
+            f = F(bold, s)
+            if bold == reg:
+                f.set_bold(True)
+            return f
+        self.f_title, self.f_small, self.f_body = FB(18), F(reg, 14), F(reg, 17)
+        self.f_stage, self.f_num, self.f_btn = FB(52), FB(20), FB(22)
+        self.f_stage_big = FB(68)
         self.st = State()
         self.mock = Mock(args.solo) if args.mock else None
         self.sock = None
@@ -216,8 +224,8 @@ class App:
             pygame.draw.rect(self.screen, col, rect, border_radius=12)
             fg = (20, 20, 20) if e == 1 else (255, 255, 255)
             sub = fg
-        name = "M0  R171 타이머 기준선" if c == 0 else f"M{st.sel}  주의 버퍼 (최종 모델)"
-        self.text(self.f_body, name, sub if e else C["fg"], (rect.x + 16, rect.y + 12))
+        if not st.solo:                           # solo는 제목 줄에 이미 이름이 있다
+            self.text(self.f_body, MODEL_NAME[c], sub if e else C["fg"], (rect.x + 16, rect.y + 12))
         self.text(self.f_stage_big if rect.w > 600 else self.f_stage, STAGES[e], fg,
                   (rect.centerx, rect.y + 90), "center")
         self.text(self.f_body, STAGE_SUB[e], sub, (rect.centerx, rect.y + (146 if rect.w > 600 else 138)), "center")
@@ -226,7 +234,7 @@ class App:
                   (rect.x + 16, rect.y + 160))
         # 지표 막대
         m = max(0.0, min(METRIC_MAX, st.metric[c]))
-        label = "이탈 타이머" if c == 0 else "주의 버퍼"
+        label = "이탈 타이머" if c == 0 else "주의 잔량 게이지"
         bar = pygame.Rect(rect.x + 16, rect.bottom - 34, rect.w - 32, 14)
         self.text(self.f_small, f"{label}  {st.metric[c]:.2f} / {METRIC_MAX:.0f} s", sub,
                   (rect.x + 16, rect.bottom - 56))
@@ -265,14 +273,15 @@ class App:
         st = self.st
         pygame.draw.rect(self.screen, C["panel"], rect, border_radius=10)
         self.text(self.f_small, f"최근 {HIST_S:.0f}초 경고 단계", C["muted"], (rect.x + 10, rect.y + 6))
-        left, right = rect.x + 44, rect.right - 12
-        if st.solo:                               # (라벨, 채널, y, 높이)
-            rows = [(f"M{st.sel}", 1, rect.y + 34, 88)]
+        left, right = rect.x + 10, rect.right - 12
+        if st.solo:                               # (라벨, 채널, y, 높이): 라벨은 막대 위에
+            rows = [("", 1, rect.y + 34, 98)]
         else:
-            rows = [("M0", 0, rect.y + 34, 38), (f"M{st.sel}", 1, rect.y + 84, 38)]
+            rows = [(MODEL_NAME[0], 0, rect.y + 48, 30), (MODEL_NAME[1], 1, rect.y + 102, 30)]
         t_now = st.t
         for lab, ch, y, rh in rows:
-            self.text(self.f_body, lab, C["fg"], (rect.x + 10, y + rh // 2 - 11))
+            if lab:
+                self.text(self.f_small, lab, C["fg"], (left, y - 19))
             base = pygame.Rect(left, y, right - left, rh)
             pygame.draw.rect(self.screen, C["bg"], base)
             h = list(st.hist)
@@ -383,7 +392,7 @@ def main():
     ap.add_argument("--port", type=int, default=5006)
     ap.add_argument("--window", action="store_true", help="창 모드")
     ap.add_argument("--mock", action="store_true", help="가짜 데이터로 화면 확인")
-    ap.add_argument("--solo", action="store_true", help="--mock에서 M3 단독 화면 확인 (실제 실행에서는 des_main --solo가 정함)")
+    ap.add_argument("--solo", action="store_true", help="--mock에서 우리 모델 단독 화면 확인 (실제 실행에서는 des_main --solo가 정함)")
     ap.add_argument("--shot", nargs=2, metavar=("T", "PNG"), help="mock 시각 T초 화면을 PNG로 저장하고 종료")
     args = ap.parse_args()
     if args.shot:
